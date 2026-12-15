@@ -6,6 +6,7 @@
 > - Device discovery at startup is repeated until a device is found. Previously, an error at startup (e.g. empty history shortly after midnight) left the container running without polling any device.
 > - A `docker-compose.yml` with `restart: unless-stopped` and a workflow that publishes the image to `ghcr.io/dominikvogel/noah-mqtt` were added.
 > - Security updates: dependencies with known vulnerabilities were updated (`paho.mqtt.golang` v1.5.2, `golang.org/x/net` v0.65.0), and the image is now built with Go 1.26, which still receives security patches. The image is rebuilt automatically on the 1st of every month to pick up Go and certificate updates.
+> - Before every image build, the tests and [`govulncheck`](https://go.dev/doc/tutorial/govulncheck) run. If the code calls a function with a known vulnerability, the build stops and no new image is published.
 >
 > For the original project and support, please refer to the upstream repository.
 
@@ -228,6 +229,8 @@ docker compose pull && docker compose up -d
 ```
 
 The image is rebuilt automatically on the 1st of every month (and on every push to `main`) so that it contains the latest Go security patches. Run the update command above regularly, e.g. once a month, to get them on your server. Tools like [Watchtower](https://containrrr.dev/watchtower/) can do this automatically.
+
+Each build first runs the tests and [`govulncheck`](https://go.dev/doc/tutorial/govulncheck), the official Go vulnerability scanner. If it finds a known vulnerability that the code actually reaches, the workflow fails and the previous image stays in place. In that case, update the affected dependency (Dependabot usually opens a pull request for it) and push again.
 
 > [!NOTE]
 > GitHub disables scheduled workflows after 60 days without activity in the repository. If that happens, re-enable the `docker-image` workflow in the repository's **Actions** tab.
