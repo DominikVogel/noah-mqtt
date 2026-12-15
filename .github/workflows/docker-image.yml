@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  schedule:
+    # Monthly rebuild (1st of the month, 04:00 UTC) to pick up Go and CA certificate updates
+    - cron: '0 4 1 * *'
   workflow_dispatch:
 
 permissions:

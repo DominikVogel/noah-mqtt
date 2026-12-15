@@ -5,6 +5,7 @@
 > - The HTTP timeout was raised from 10 s to 30 s. Timeout and retries can be configured via `GROWATT_HTTP_TIMEOUT`, `GROWATT_RETRY_ATTEMPTS` and `GROWATT_RETRY_DELAY`.
 > - Device discovery at startup is repeated until a device is found. Previously, an error at startup (e.g. empty history shortly after midnight) left the container running without polling any device.
 > - A `docker-compose.yml` with `restart: unless-stopped` and a workflow that publishes the image to `ghcr.io/dominikvogel/noah-mqtt` were added.
+> - Security updates: dependencies with known vulnerabilities were updated (`paho.mqtt.golang` v1.5.2, `golang.org/x/net` v0.65.0), and the image is now built with Go 1.26, which still receives security patches. The image is rebuilt automatically on the 1st of every month to pick up Go and certificate updates.
 >
 > For the original project and support, please refer to the upstream repository.
 
@@ -226,13 +227,18 @@ services:
 docker compose pull && docker compose up -d
 ```
 
+The image is rebuilt automatically on the 1st of every month (and on every push to `main`) so that it contains the latest Go security patches. Run the update command above regularly, e.g. once a month, to get them on your server. Tools like [Watchtower](https://containrrr.dev/watchtower/) can do this automatically.
+
+> [!NOTE]
+> GitHub disables scheduled workflows after 60 days without activity in the repository. If that happens, re-enable the `docker-image` workflow in the repository's **Actions** tab.
+
 **Building the image yourself** instead of pulling it: clone the repository, replace the `image:` line with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 ## Option 3: Compiling and running the binary yourself
 
 To compile the binary yourself, ensure you have Go installed on your machine:
 
-1. **Install Go**: Download and install the latest version of Go from [the official Go website](https://golang.org/dl/).
+1. **Install Go**: Download and install Go 1.26 or newer from [the official Go website](https://golang.org/dl/).
 
 2. **Clone the Repository**: Open a terminal and run the following command to clone the repository:
         
