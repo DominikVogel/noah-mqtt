@@ -17,6 +17,8 @@ type Options struct {
 	PollingInterval               time.Duration
 	BatteryDetailsPollingInterval time.Duration
 	ParameterPollingInterval      time.Duration
+	HttpTimeout                   time.Duration
+	Retry                         misc.RetryPolicy
 }
 type GrowattAppService struct {
 	opts      Options
@@ -29,7 +31,7 @@ type GrowattAppService struct {
 func NewGrowattAppService(options Options) *GrowattAppService {
 	return &GrowattAppService{
 		opts:     options,
-		client:   newClient(options.ServerUrl, options.Username, options.Password),
+		client:   newClient(options.ServerUrl, options.Username, options.Password, options.HttpTimeout, options.Retry),
 		loggedIn: false,
 	}
 }

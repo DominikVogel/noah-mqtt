@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"strings"
 	"syscall"
+	"time"
 )
 
 var (
@@ -71,6 +72,8 @@ func runApp(cfg config.Config, client mqtt.Client) {
 			PollingInterval:               cfg.PollingInterval,
 			BatteryDetailsPollingInterval: cfg.BatteryDetailsPollingInterval,
 			ParameterPollingInterval:      cfg.ParameterPollingInterval,
+			HttpTimeout:                   cfg.Growatt.HttpTimeout,
+			Retry:                         retryPolicy(cfg),
 		})
 
 		growattApp.AddEndpoint(mqttEndpoint)
@@ -86,6 +89,8 @@ func runApp(cfg config.Config, client mqtt.Client) {
 			Username:        cfg.Growatt.Username,
 			Password:        cfg.Growatt.Password,
 			PollingInterval: cfg.PollingInterval,
+			HttpTimeout:     cfg.Growatt.HttpTimeout,
+			Retry:           retryPolicy(cfg),
 		})
 
 		growattService.AddEndpoint(mqttEndpoint)
@@ -104,6 +109,8 @@ func runApp(cfg config.Config, client mqtt.Client) {
 			Username:        cfg.Growatt.Username,
 			Password:        cfg.Growatt.Password,
 			PollingInterval: cfg.PollingInterval,
+			HttpTimeout:     cfg.Growatt.HttpTimeout,
+			Retry:           retryPolicy(cfg),
 		})
 
 		growattService.AddEndpoint(mqttEndpoint)
@@ -119,12 +126,22 @@ func runApp(cfg config.Config, client mqtt.Client) {
 			PollingInterval:               cfg.PollingInterval,
 			BatteryDetailsPollingInterval: cfg.BatteryDetailsPollingInterval,
 			ParameterPollingInterval:      cfg.ParameterPollingInterval,
+			HttpTimeout:                   cfg.Growatt.HttpTimeout,
+			Retry:                         retryPolicy(cfg),
 		})
 
 		mqttEndpoint.SetParameterApplier(growattApp)
 		growattService.StartPolling()
 	default:
 		misc.Panic(fmt.Errorf("invalid growatt api type: %s", cfg.Growatt.APIMode))
+	}
+}
+
+func retryPolicy(cfg config.Config) misc.RetryPolicy {
+	return misc.RetryPolicy{
+		Attempts: cfg.Growatt.Retry.Attempts,
+		Delay:    cfg.Growatt.Retry.Delay,
+		MaxDelay: 2 * time.Minute,
 	}
 }
 

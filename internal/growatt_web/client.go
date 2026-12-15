@@ -16,9 +16,10 @@ type Client struct {
 	username  string
 	password  string
 	jar       *cookiejar.Jar
+	retry     misc.RetryPolicy
 }
 
-func newClient(serverUrl string, username string, password string) *Client {
+func newClient(serverUrl string, username string, password string, timeout time.Duration, retry misc.RetryPolicy) *Client {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		slog.Error("could not create cookie jar", slog.String("error", err.Error()))
@@ -32,18 +33,19 @@ func newClient(serverUrl string, username string, password string) *Client {
 			Transport:     nil,
 			CheckRedirect: nil,
 			Jar:           jar,
-			Timeout:       10 * time.Second,
+			Timeout:       timeout,
 		},
 		serverUrl: serverUrl,
 		username:  username,
 		password:  password,
 		jar:       jar,
+		retry:     retry,
 	}
 }
 
 func (h *Client) Login() error {
 	var result GrowattResult
-	if _, err := h.postForm(h.serverUrl+"/login", url.Values{
+	if _, err := h.postFormNoRelogin(h.serverUrl+"/login", url.Values{
 		"account":  {h.username},
 		"password": {h.password},
 	}, &result); err != nil {

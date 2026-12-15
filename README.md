@@ -1,3 +1,13 @@
+> [!WARNING]
+> **This is a fork** of [mtrossbach/noah-mqtt](https://github.com/mtrossbach/noah-mqtt). It was modified with the help of [Claude](https://claude.com/claude-code) (Anthropic's AI assistant) so that timeouts and read errors from the Growatt servers have less impact and the container runs more reliably:
+>
+> - Failed requests to Growatt (e.g. `EOF`, timeouts, expired sessions) are retried with increasing wait times instead of being dropped or crashing the container. A failed re-login no longer stops the container.
+> - The HTTP timeout was raised from 10 s to 30 s. Timeout and retries can be configured via `GROWATT_HTTP_TIMEOUT`, `GROWATT_RETRY_ATTEMPTS` and `GROWATT_RETRY_DELAY`.
+> - Device discovery at startup is repeated until a device is found. Previously, an error at startup (e.g. empty history shortly after midnight) left the container running without polling any device.
+> - A `docker-compose.yml` with `restart: unless-stopped` and a workflow that publishes the image to `ghcr.io/dominikvogel/noah-mqtt` were added.
+>
+> For the original project and support, please refer to the upstream repository.
+
 > [!IMPORTANT]  
 > TLDR; 🎉 noah-mqtt has been updated to (hopefully!) mitigate Growatt IP bans for most users with v0.0.29!  A new `web` API mode using Growatt's website APIs is now available via the `GROWATT_API_MODE` configuration parameter. The default mode is `web+app` (web API for data, app API for parameters). The default fetch frequency has also been increased to 30 seconds. The default fetch frequency for detail data has been increased to 180 seconds.
 
@@ -45,6 +55,9 @@ You can configure `noah-mqtt` using the following environment variables:
 | `GROWATT_PASSWORD`                 | Your Growatt account password (required)                                                | -                              |
 | `GROWATT_SERVER_URL_WEB`           | Growatt server url for web apis                                                         | https://openapi.growatt.com    |
 | `GROWATT_SERVER_URL_APP`           | Growatt server url for app apis                                                         | https://server-api.growatt.com |
+| `GROWATT_HTTP_TIMEOUT`             | Timeout in seconds for a single request to the Growatt servers                          | 30                             |
+| `GROWATT_RETRY_ATTEMPTS`           | Total attempts per Growatt request on errors like `EOF` or timeouts (1 = no retry)      | 4                              |
+| `GROWATT_RETRY_DELAY`              | Seconds before the first retry; doubles with every further retry (max. 120 s)           | 5                              |
 | `MQTT_HOST`                        | Address of your MQTT broker (required)                                                  | -                              |
 | `MQTT_PORT`                        | Port number of your MQTT broker                                                         | 1883                           |
 | `MQTT_CLIENT_ID`                   | Identifier for the MQTT client                                                          | noah-mqtt                      |
@@ -128,7 +141,7 @@ You can update the device's parameter settings by posting a message to the follo
 
 ---
 
-# Run the application standalone
+# Running the application
 
 ## Option 1: Running `noah-mqtt` with Docker
 
@@ -143,7 +156,7 @@ To run the latest version of `noah-mqtt` using Docker, follow these steps:
 3. **Execute the Docker Command**: Run the following command, replacing the placeholders with your actual values:
 
    ```
-   docker run --name noah-mqtt -e GROWATT_USERNAME=myusername -e GROWATT_PASSWORD=mypassword -e MQTT_HOST=localhost -e MQTT_PORT=1883 ghcr.io/mtrossbach/noah-mqtt:latest
+   docker run -d --name noah-mqtt --restart unless-stopped -e GROWATT_USERNAME=myusername -e GROWATT_PASSWORD=mypassword -e MQTT_HOST=localhost -e MQTT_PORT=1883 ghcr.io/dominikvogel/noah-mqtt:latest
    ```
    
 - Replace myusername with your Growatt username.
@@ -151,17 +164,88 @@ To run the latest version of `noah-mqtt` using Docker, follow these steps:
 - Replace localhost with the hostname or IP address of your MQTT broker.
 - Replace 1883 with the port number your MQTT broker uses (default is 1883).
 
-The application will connect to your MQTT broker and retrieve all metrics and data for your NOAH devices.
+The application will connect to your MQTT broker and retrieve all metrics and data for your NOAH devices. `--restart unless-stopped` makes Docker restart the container automatically if it ever exits (e.g. after a lost MQTT connection) and after a reboot of the host.
 
-## Option 2: Downloading and running a prebuilt binary
+> [!NOTE]
+> `localhost` inside a container refers to the container itself. If your MQTT broker runs on the same host, use the host's IP address instead.
 
-If you prefer not to compile the binary yourself, you can download a prebuilt version:
+## Option 2: Running `noah-mqtt` with Docker Compose
 
-1. **Download the Binary**: Go to the [Releases](https://github.com/mtrossbach/noah-mqtt/releases) page of the repository and download the prebuilt binary for your operating system and system architecture.
+Docker Compose is the recommended way to run `noah-mqtt` permanently, e.g. on a home server. The repository contains a ready-to-use [`docker-compose.yml`](docker-compose.yml) and an [`.env.example`](.env.example) template for your credentials.
 
-2. **Extract the Binary**: If the binary is compressed (e.g., in a zip or tar file), extract it to a directory of your choice.
+1. **Install Docker with the Compose plugin**: See [Docker’s installation guide](https://docs.docker.com/compose/install/). Check with `docker compose version`.
 
-3. **Run the Application**: Open a terminal in the directory containing the binary and run it using the appropriate command for your OS, setting the necessary environment variables:
+2. **Create a directory and get the files**:
+
+   ```bash
+   mkdir noah-mqtt && cd noah-mqtt
+   curl -LO https://raw.githubusercontent.com/DominikVogel/noah-mqtt/main/docker-compose.yml
+   curl -L -o .env https://raw.githubusercontent.com/DominikVogel/noah-mqtt/main/.env.example
+   ```
+
+3. **Enter your settings**: Open `.env` and fill in at least `GROWATT_USERNAME`, `GROWATT_PASSWORD` and `MQTT_HOST`. All variables from the [Configuration](#configuration) table can be set there. Keep this file private, it contains your passwords.
+
+4. **Start the container**:
+
+   ```bash
+   docker compose up -d
+   ```
+
+5. **Check the logs**:
+
+   ```bash
+   docker compose logs -f
+   ```
+
+The `docker-compose.yml` looks like this:
+
+```yaml
+services:
+  noah-mqtt:
+    image: ghcr.io/dominikvogel/noah-mqtt:latest
+    # build: .
+    container_name: noah-mqtt
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Europe/Berlin
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+- `restart: unless-stopped` restarts the container automatically if it exits and after a reboot of the host.
+- `TZ` sets the time zone used in the logs. Adjust it if you are not in Germany.
+- The logging options limit the log files to 3 × 10 MB.
+
+**Updating** to the latest image:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+**Building the image yourself** instead of pulling it: clone the repository, replace the `image:` line with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
+
+## Option 3: Compiling and running the binary yourself
+
+To compile the binary yourself, ensure you have Go installed on your machine:
+
+1. **Install Go**: Download and install the latest version of Go from [the official Go website](https://golang.org/dl/).
+
+2. **Clone the Repository**: Open a terminal and run the following command to clone the repository:
+        
+        git clone https://github.com/DominikVogel/noah-mqtt.git
+        cd noah-mqtt
+
+3. **Build the application**:
+
+        go build -o noah-mqtt ./cmd/noah-mqtt
+
+   On Windows, use `go build -o noah-mqtt.exe ./cmd/noah-mqtt` instead.
+
+4. **Run the Application**: Open a terminal in the directory containing the binary and run it using the appropriate command for your OS, setting the necessary environment variables:
 
    - **Windows** (Command Prompt):
 
@@ -191,28 +275,10 @@ If you prefer not to compile the binary yourself, you can download a prebuilt ve
 
 Again, replace `myusername`, `mypassword`, `localhost`, and `1883` with your actual Growatt account details and MQTT broker information.
 
-## Option 3: Compiling the binary yourself
-
-To compile the binary yourself, ensure you have Go installed on your machine:
-
-1. **Install Go**: Download and install the latest version of Go from [the official Go website](https://golang.org/dl/).
-
-2. **Clone the Repository**: Open a terminal and run the following command to clone the repository:
-        
-        git clone https://github.com/mtrossbach/noah-mqtt.git
-        cd noah-mqtt
-
-3. **Build the application**:
-
-        go build -o noah-mqtt cmd/noah-mqtt/main.go
-
-Afterwards follow the instructions for running the application from option 2.
-
 ---
 
 # Integration into HomeAssistant
 
-## Run standalone (Home Assistant Container, Home Assistant Core)
 `noah-mqtt` interacts with Home Assistant by publishing data from your Growatt NOAH 2000 home battery to an MQTT broker. This setup allows Home Assistant to subscribe to and integrate this data seamlessly into its ecosystem.
 
 ![Home Assistant Integration](./assets/noah-mqtt-ha-dark.drawio.png#gh-dark-mode-only)
@@ -238,36 +304,4 @@ The following integration process for `noah-mqtt` with Home Assistant works for 
    Check **Devices** and **Entities** under **Settings** > **Devices & Services** in Home Assistant to confirm that your Noah devices are automatically discovered.
 
 By following these steps, `noah-mqtt` will communicate with Home Assistant via your MQTT broker, also supporting automatic device discovery. If you already have MQTT set up, it should integrate seamlessly with your existing configuration.
-
-## Run as Home Assistant add-on (Home Assistant OS, Home Assistant Supervised)
-
-If you are using Home Assistant OS or Home Assistant Supervised you can run `noah-mqtt` as a Home Assistant add-on, which provides seamless integration with your Home Assistant setup.
-This option leverages the add-on system to manage and run `noah-mqtt` directly on your Home Assistant instance.
-
-#### Steps to Use the Home Assistant Add-on
-0. **Prerequisite:**
-   - Have the Mosquitto Add-on installed and running -or- have a separate MQTT running
-   - Home Assistant MQTT integration enabled
-
-1. **Add the Repository:**
-   - Open your Home Assistant web interface.
-   - Navigate to **Settings** > **Add-ons** > **Add-on Store**.
-   - Click on the three-dot menu in the top right corner and select **Repositories**.
-   - Add the following URL: `https://github.com/mtrossbach/hassio-addons`.
-
-[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmtrossbach%2Fhassio-addons)
-
-2. **Install the Add-on:**
-   - Search for the `noah-mqtt` add-on within the Add-on Store.
-   - Click on the add-on and select **Install**.
-
-3. **Configure the Add-on:**
-   - After installation, configure the add-on settings by providing your **Growatt username** and **Growatt password** and setup the other options as needed.
-   - If you do not use the Mosquitto Add-on, please also define your MQTT settings
-4. **Start the Add-on:**
-   - Click **Start** to launch the `noah-mqtt` add-on.
-
-The Home Assistant add-on provides an easy and integrated way to run `noah-mqtt`, allowing you to manage it directly from the Home Assistant interface.
-
-For more detailed information and updates, visit the [repository](https://github.com/mtrossbach/hassio-addons).
 

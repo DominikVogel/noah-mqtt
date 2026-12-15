@@ -21,9 +21,10 @@ type Client struct {
 	userId    string
 	token     string
 	jar       *cookiejar.Jar
+	retry     misc.RetryPolicy
 }
 
-func newClient(serverUrl string, username string, password string) *Client {
+func newClient(serverUrl string, username string, password string, timeout time.Duration, retry misc.RetryPolicy) *Client {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		slog.Error("could not create cookie jar", slog.String("error", err.Error()))
@@ -37,18 +38,19 @@ func newClient(serverUrl string, username string, password string) *Client {
 			Transport:     nil,
 			CheckRedirect: nil,
 			Jar:           jar,
-			Timeout:       10 * time.Second,
+			Timeout:       timeout,
 		},
 		serverUrl: serverUrl,
 		username:  username,
 		password:  hashPassword(password),
 		jar:       jar,
+		retry:     retry,
 	}
 }
 
 func (h *Client) loginGetToken() error {
 	var data TokenResponse
-	if _, err := h.postForm("https://evcharge.growatt.com/ocpp/user", url.Values{
+	if _, err := h.postFormNoRelogin("https://evcharge.growatt.com/ocpp/user", url.Values{
 		"cmd":      {"shineLogin"},
 		"userId":   {fmt.Sprintf("SHINE%s", h.username)},
 		"password": {h.password},
@@ -67,7 +69,7 @@ func (h *Client) Login() error {
 	}
 
 	var data LoginResult
-	if _, err := h.postForm(h.serverUrl+"/newTwoLoginAPIV2.do", url.Values{
+	if _, err := h.postFormNoRelogin(h.serverUrl+"/newTwoLoginAPIV2.do", url.Values{
 		"userName":          {h.username},
 		"password":          {h.password},
 		"newLogin":          {"1"},

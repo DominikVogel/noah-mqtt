@@ -1,8 +1,12 @@
-# Alpine image to build
-FROM alpine:latest AS builder
+# Build stage: compiles natively on the build host and cross-compiles for the target platform
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 
-# Install Go for building
-RUN apk add --no-cache go git
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=docker
+ARG COMMIT=none
+
+RUN apk add --no-cache ca-certificates
 
 # Set working directory to /app
 WORKDIR /app
@@ -11,9 +15,11 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Build the application
+# Build the application (static binary, required for the scratch image)
 COPY . .
-RUN go build -o noah-mqtt cmd/noah-mqtt/main.go
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+    -o noah-mqtt ./cmd/noah-mqtt
 
 # scratch image to run
 FROM scratch

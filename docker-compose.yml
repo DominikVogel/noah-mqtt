@@ -1,0 +1,17 @@
+services:
+  noah-mqtt:
+    # Pre-built image from GitHub Actions (see .github/workflows/docker-image.yml).
+    # To build locally on the server instead, comment out "image" and uncomment "build".
+    image: ghcr.io/dominikvogel/noah-mqtt:latest
+    # build: .
+    container_name: noah-mqtt
+    # Safety net: restart the container if it ever exits (e.g. after a lost MQTT connection).
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Europe/Berlin
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

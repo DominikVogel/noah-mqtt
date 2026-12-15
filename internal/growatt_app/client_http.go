@@ -2,6 +2,7 @@ package growatt_app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,7 +12,41 @@ import (
 	"strings"
 )
 
+// errSessionExpired is returned when growatt answers with an HTML page instead of JSON,
+// which usually means that the session expired and a new login is required.
+var errSessionExpired = errors.New("growatt session expired (received html instead of json)")
+
+// postForm sends the request and retries it according to the client's retry policy.
+// If the session expired, it logs in again (once per attempt) before repeating the request.
 func (h *Client) postForm(url string, data url.Values, responseBody any) (*http.Response, error) {
+	var resp *http.Response
+	err := misc.Retry(url, h.retry, func() error {
+		var err error
+		resp, err = h.postFormOnce(url, data, responseBody)
+		if errors.Is(err, errSessionExpired) {
+			slog.Info("session expired, logging in again (app)")
+			if loginErr := h.Login(); loginErr != nil {
+				return fmt.Errorf("could not re-login: %w", loginErr)
+			}
+			resp, err = h.postFormOnce(url, data, responseBody)
+		}
+		return err
+	})
+	return resp, err
+}
+
+// postFormNoRelogin sends the request with retries but never triggers a login (used by the login itself).
+func (h *Client) postFormNoRelogin(url string, data url.Values, responseBody any) (*http.Response, error) {
+	var resp *http.Response
+	err := misc.Retry(url, h.retry, func() error {
+		var err error
+		resp, err = h.postFormOnce(url, data, responseBody)
+		return err
+	})
+	return resp, err
+}
+
+func (h *Client) postFormOnce(url string, data url.Values, responseBody any) (*http.Response, error) {
 	req, err := http.NewRequest("POST", url, strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, err
@@ -42,14 +77,9 @@ func (h *Client) postForm(url string, data url.Values, responseBody any) (*http.
 	if responseBody != nil {
 		if err := json.Unmarshal(b, &responseBody); err != nil {
 			if strings.Contains(err.Error(), "invalid character '<' looking for beginning of value") {
-				if err := h.Login(); err != nil {
-					slog.Error("could not re-login", slog.String("error", err.Error()))
-					misc.Panic(err)
-				}
-				return h.postForm(url, data, responseBody)
-			} else {
-				return nil, err
+				return nil, errSessionExpired
 			}
+			return nil, err
 		}
 	}
 

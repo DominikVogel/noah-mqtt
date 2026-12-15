@@ -24,6 +24,13 @@ type Growatt struct {
 	ServerUrlApp string
 	Username     string
 	Password     string
+	HttpTimeout  time.Duration
+	Retry        Retry
+}
+
+type Retry struct {
+	Attempts int
+	Delay    time.Duration
 }
 
 type Mqtt struct {
@@ -55,6 +62,11 @@ func Get() Config {
 				ServerUrlApp: getEnv("GROWATT_SERVER_URL_APP", "https://server-api.growatt.com"),
 				Username:     getEnv("GROWATT_USERNAME", ""),
 				Password:     getEnv("GROWATT_PASSWORD", ""),
+				HttpTimeout:  time.Duration(s2i(getEnv("GROWATT_HTTP_TIMEOUT", "30"))) * time.Second,
+				Retry: Retry{
+					Attempts: s2i(getEnv("GROWATT_RETRY_ATTEMPTS", "4")),
+					Delay:    time.Duration(s2i(getEnv("GROWATT_RETRY_DELAY", "5"))) * time.Second,
+				},
 			},
 			Mqtt: Mqtt{
 				Host:        getEnv("MQTT_HOST", ""),

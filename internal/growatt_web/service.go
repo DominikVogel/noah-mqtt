@@ -14,6 +14,8 @@ type Options struct {
 	Username        string
 	Password        string
 	PollingInterval time.Duration
+	HttpTimeout     time.Duration
+	Retry           misc.RetryPolicy
 }
 type GrowattService struct {
 	opts      Options
@@ -25,7 +27,7 @@ type GrowattService struct {
 func NewGrowattService(options Options) *GrowattService {
 	return &GrowattService{
 		opts:   options,
-		client: newClient(options.ServerUrl, options.Username, options.Password),
+		client: newClient(options.ServerUrl, options.Username, options.Password, options.HttpTimeout, options.Retry),
 	}
 }
 
@@ -38,7 +40,7 @@ func (g *GrowattService) Login() error {
 }
 
 func (g *GrowattService) StartPolling() {
-	g.devices = g.enumerateDevices()
+	g.devices = g.enumerateDevicesUntilFound()
 	for _, e := range g.endpoints {
 		e.SetDevices(g.devices)
 	}
@@ -48,6 +50,39 @@ func (g *GrowattService) StartPolling() {
 
 func (g *GrowattService) AddEndpoint(e endpoint.Endpoint) {
 	g.endpoints = append(g.endpoints, e)
+}
+
+// enumerateDevicesUntilFound repeats the device enumeration until at least one device was found.
+// Without this, a temporary error during startup would leave the service polling an empty device list forever.
+func (g *GrowattService) enumerateDevicesUntilFound() []models.NoahDevicePayload {
+	for attempt := 1; ; attempt++ {
+		devices := g.enumerateDevices()
+		if len(devices) > 0 {
+			return devices
+		}
+		wait := misc.Backoff(time.Minute, 10*time.Minute, attempt)
+		slog.Warn("no noah devices found (web), retrying device enumeration",
+			slog.Int("attempt", attempt),
+			slog.String("wait", wait.String()))
+		<-time.After(wait)
+	}
+}
+
+// getLatestHistory returns today's history. Shortly after midnight there is no data for the new day yet,
+// so it falls back to yesterday's data in that case. Only used for device enumeration (battery count),
+// never for publishing measured values.
+func (g *GrowattService) getLatestHistory(serial string) (*GrowattNoahHistory, error) {
+	history, err := g.client.GetNoahHistory(serial, "", "")
+	if err != nil {
+		return nil, err
+	}
+	if len(history.Obj.Datas) > 0 {
+		return history, nil
+	}
+
+	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	slog.Debug("device history for today is empty, trying yesterday", slog.String("device", serial), slog.String("date", yesterday))
+	return g.client.GetNoahHistory(serial, yesterday, yesterday)
 }
 
 func (g *GrowattService) enumerateDevices() []models.NoahDevicePayload {
@@ -65,7 +100,7 @@ func (g *GrowattService) enumerateDevices() []models.NoahDevicePayload {
 		} else {
 			for _, dev := range devices.Datas {
 
-				if history, err := g.client.GetNoahHistory(dev.Sn, "", ""); err != nil {
+				if history, err := g.getLatestHistory(dev.Sn); err != nil {
 					slog.Error("could not get device history", slog.String("device", dev.Sn), slog.String("error", err.Error()))
 				} else {
 					if len(history.Obj.Datas) == 0 {
@@ -164,7 +199,7 @@ func (g *GrowattService) pollStatus(device models.NoahDevicePayload) {
 
 func (g *GrowattService) pollHistory(device models.NoahDevicePayload) {
 	if details, err := g.client.GetNoahDetails(device.PlantId, device.Serial); err != nil {
-		slog.Error("could not get device details data", slog.String("error", err.Error()))
+		slog.Error("could not get device details data", slog.String("error", err.Error()), slog.String("device", device.Serial))
 	} else {
 		if len(details.Datas) != 1 {
 			slog.Error("could not get device details data", slog.String("device", device.Serial))
@@ -185,11 +220,13 @@ func (g *GrowattService) pollHistory(device models.NoahDevicePayload) {
 		}
 	}
 
+	// Only today's history is used here (no fallback to yesterday), so that no stale battery values are published.
+	// Shortly after midnight there is no data yet; nothing is published then and Home Assistant keeps the last values.
 	if history, err := g.client.GetNoahHistory(device.Serial, "", ""); err != nil {
 		slog.Error("could not get device history", slog.String("error", err.Error()), slog.String("device", device.Serial))
 	} else {
 		if len(history.Obj.Datas) == 0 {
-			slog.Error("could not get device history, data empty", slog.String("device", device.Serial))
+			slog.Warn("device history for today is empty, skipping battery details", slog.String("device", device.Serial))
 		} else {
 			historyData := history.Obj.Datas[0]
 
